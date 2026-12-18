@@ -1,0 +1,11 @@
+environment        = "prod"
+region             = "us-east-1"
+vpc_cidr           = "10.41.0.0/16"
+availability_zones = ["us-east-1a", "us-east-1b"]
+client_cidrs       = ["10.100.0.0/16"]
+certificate_arn    = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+db_instance_class  = "db.t4g.medium"
+image_uris = {
+  frontend = "123456789012.dkr.ecr.us-east-1.amazonaws.com/parking/frontend@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  backend  = "123456789012.dkr.ecr.us-east-1.amazonaws.com/parking/backend@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

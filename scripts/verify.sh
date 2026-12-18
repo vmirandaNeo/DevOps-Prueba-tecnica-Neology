@@ -13,15 +13,14 @@ done
 echo "[1/2] Ejecutando pruebas del backend..."
 (
   cd "$project_dir/backend"
-  mvn --batch-mode clean test
+  mvn --batch-mode --no-transfer-progress clean verify
 )
 
 echo "[2/2] Instalando y compilando el frontend..."
 (
   cd "$project_dir/frontend"
-  npm ci
+  npm ci --no-audit --no-fund
   npm run build
 )
 
 echo "VALIDACIÓN CORRECTA: backend y frontend compilan; las pruebas finalizaron correctamente."
-

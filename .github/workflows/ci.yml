@@ -1,0 +1,102 @@
+name: Parking delivery checks
+on:
+  pull_request:
+  push:
+    branches: ['main', 'candidato/**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      COMPOSE_PROJECT_NAME: parking-ci
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test Java and compile Angular
+        run: ./scripts/verify.sh
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Validate Terraform and plan with a mock provider
+        working-directory: infra
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test
+      - name: Validate monitoring rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            --mount "type=bind,src=$PWD/observability,dst=/rules,readonly" \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            check rules /rules/parking.rules.yml
+      - name: Generate ephemeral test secrets
+        shell: bash
+        run: |
+          for name in POSTGRES_PASSWORD PARKING_APP_PASSWORD; do
+            password="$(openssl rand -hex 24)"
+            echo "::add-mask::$password"
+            printf '%s=%s\n' "$name" "$password" >> "$GITHUB_ENV"
+          done
+      - name: Build images once and test the PostgreSQL stack
+        run: |
+          docker compose build
+          ./scripts/verify-compose.sh
+      - name: Scan images, repository secrets, and Terraform
+        run: ./scripts/scan-images.sh
+      - name: Keep vulnerability and infrastructure reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scan-reports-${{ github.sha }}
+          path: |
+            scan-reports/backend.json
+            scan-reports/frontend.json
+            scan-reports/postgres.json
+            scan-reports/angular-lockfile.json
+            scan-reports/terraform.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Package the exact tested images on version tags
+        if: ${{ success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir release
+          for service in frontend backend; do
+            docker tag "parking-$service:$IMAGE_TAG" "parking-$service:$RELEASE_TAG"
+          done
+          docker save "parking-frontend:$IMAGE_TAG" "parking-backend:$IMAGE_TAG" \
+            "parking-frontend:$RELEASE_TAG" "parking-backend:$RELEASE_TAG" | gzip > release/parking-images.tar.gz
+          (cd release && sha256sum parking-images.tar.gz > SHA256SUMS)
+          printf 'commit=%s\nversion=%s\n' "$IMAGE_TAG" "$RELEASE_TAG" > release/version.txt
+      - name: Store the release package (no registry push)
+        if: ${{ success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parking-${{ github.ref_name }}-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

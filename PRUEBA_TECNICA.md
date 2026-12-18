@@ -113,5 +113,4 @@ Indicar señales a revisar, hipótesis, pasos de contención, recuperación, com
 2. Crear una rama con el formato `candidato/nombre-apellido`.
 3. Registrar commits pequeños y comprensibles.
 4. No incluir contraseñas, tokens, archivos `.env` ni credenciales reales.
-5. Enviar el enlace de la rama a la consultora, copiando a `vmiranda@neology.mx` y `lluna@neopartners.mx`.
-
+5. Enviar el enlace de la rama por el canal de entrega indicado en la invitación. Si la invitación no especifica otro canal, responder por el mismo medio por el que se recibió la prueba.

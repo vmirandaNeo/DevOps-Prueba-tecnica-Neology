@@ -1,0 +1,24 @@
+groups:
+  - name: parking-api
+    rules:
+      - alert: ParkingApiHighServerErrorRate
+        expr: |
+          (
+            (sum by (job) (rate(http_server_requests_seconds_count{application="parking-api",uri=~"/neo/.*",status=~"5.."}[5m])) or
+              0 * sum by (job) (rate(http_server_requests_seconds_count{application="parking-api",uri=~"/neo/.*"}[5m])))
+            / sum by (job) (rate(http_server_requests_seconds_count{application="parking-api",uri=~"/neo/.*"}[5m]))
+          ) > 0.02
+          and on (job) sum by (job) (increase(http_server_requests_seconds_count{application="parking-api",uri=~"/neo/.*"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Parking API 5xx exceeds 2% with meaningful traffic"
+          description: "Compare target versions, Hikari pending and PostgreSQL wait events. Use the incident runbook."
+      - alert: ParkingDbPoolWaiting
+        expr: max by (job) (hikaricp_connections_pending{application="parking-api"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "At least one Parking API task is waiting for DB connections"

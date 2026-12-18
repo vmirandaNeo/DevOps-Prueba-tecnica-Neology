@@ -1,0 +1,26 @@
+# Configuración local
+.env
+.env.*
+!.env.example
+
+# Artefactos de compilación y dependencias
+target/
+node_modules/
+dist/
+.angular/
+
+# Estado, planes y variables privadas de Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfbackend
+backend_override.tf
+*.dump
+/scan-reports/
+/release/
+
+# Metadatos de herramientas locales
+/.github/modernize/

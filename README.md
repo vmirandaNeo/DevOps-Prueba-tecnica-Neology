@@ -1,11 +1,18 @@
-# Aplicación base — Prueba técnica DevOps Neology
+# Entrega DevOps — Estacionamiento Neology
 
 Aplicación funcional de estacionamiento compuesta por un backend en Spring Boot, un frontend en Angular y dos opciones de base de datos:
 
 - **H2 en memoria** para ejecución local rápida.
 - **PostgreSQL** al levantar el stack con Docker Compose.
 
-Este código está pensado para publicarse dentro del repositorio `DevOps-Prueba-tecnica-Neology` como material inicial de la prueba DevOps. No conviene publicarlo como solución en la rama principal de `Full-Stack-Prueba-tecnica-Neology`, porque implementa buena parte del ejercicio que debe resolver el candidato Full Stack.
+Entrega de [la prueba técnica](./PRUEBA_TECNICA.md). Se mantiene la lógica de negocio. La entrega incluye el stack local, las validaciones de CI, una propuesta verificable de infraestructura AWS y los procedimientos para operar y recuperar el servicio.
+
+| Documento | Contenido |
+| --- | --- |
+| [Arquitectura y seguridad](./docs/arquitectura.md) | Decisiones, riesgos, secretos y criterios de salida a producción |
+| [Runbook](./docs/runbook.md) | Despliegue, rollback, respaldo, restauración e incidente |
+| [Observabilidad](./docs/observabilidad.md) | Logs, métricas, SLO y alertas |
+| [Entrega y evidencias](./docs/entrega.md) | Validaciones realizadas y pasos para abrir la rama y enviar la entrega |
 
 ## Funcionalidad incluida
 
@@ -23,55 +30,46 @@ Este código está pensado para publicarse dentro del repositorio `DevOps-Prueba
 
 Cada minuto iniciado se cobra como un minuto completo. Los importes se manejan con `BigDecimal` para evitar errores de punto flotante.
 
-## Estructura
-
-```text
-.
-├── backend/                 API Spring Boot 3 + Java 17
-├── frontend/                SPA Angular 18 + Angular Material
-├── scripts/
-│   ├── smoke-test.sh        Prueba funcional de la API
-│   ├── verify.sh            Pruebas y compilación
-│   └── verify-local-stack.sh
-├── .env.example
-├── docker-compose.yml
-└── README.md
-```
-
 ## Opción 1: levantar todo con Docker Compose
 
 ### Requisitos
 
-- Docker Desktop o Docker Engine con Docker Compose v2.
-- Puertos `4200` y `8080` disponibles.
+- Docker Desktop o Docker Engine con Docker Compose v2 y BuildKit.
+- Puerto `4200` disponible. Para los scripts: Bash, `curl`, `jq` y OpenSSL.
 
 ### Ejecución
 
-En Linux o macOS:
+Crea `.env` una sola vez. En Linux, macOS o WSL, este bloque genera dos contraseñas distintas y se niega a sobrescribir un `.env` existente:
 
 ```bash
-cp .env.example .env
-docker compose up --build
+(
+  set -e
+  umask 077
+  set -o noclobber
+  admin_password="$(openssl rand -hex 24)"
+  app_password="$(openssl rand -hex 24)"
+  printf 'POSTGRES_DB=parking\nFRONTEND_PORT=4200\nPOSTGRES_PASSWORD=%s\nPARKING_APP_PASSWORD=%s\n' \
+    "$admin_password" "$app_password" > .env
+)
 ```
 
-En PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-docker compose up --build
-```
-
-Esperar hasta que los tres servicios aparezcan como iniciados. Después abrir:
-
-- Frontend: <http://localhost:4200>
-- Salud del backend: <http://localhost:8080/actuator/health>
-- API de vehículos: <http://localhost:8080/neo/vehiculos>
-
-Consultar el estado:
+También puedes copiar [`.env.example`](./.env.example) y completar ambas contraseñas antes de ejecutar Compose. No publiques `.env` ni la salida expandida de `docker compose config`. No modifiques las contraseñas de un volumen inicializado sin [rotar los roles](./docs/runbook.md#rotación-de-credenciales).
 
 ```bash
+docker compose config --quiet
+docker compose up --build --wait --wait-timeout 180
 docker compose ps
-docker compose logs --tail=100 backend frontend
+./scripts/smoke-test.sh
+```
+
+- Frontend: <http://127.0.0.1:4200>
+- Salud del backend: <http://127.0.0.1:4200/actuator/health>
+- API: <http://127.0.0.1:4200/neo/vehiculos>
+
+Nginx es el único puerto publicado, en loopback. `FRONTEND_PORT` cambia ese puerto; al ejecutar el smoke test con un puerto alternativo, pasa `FRONTEND_URL=http://127.0.0.1:<puerto>`. Los puertos internos de la API, Actuator y PostgreSQL no se publican.
+
+```bash
+docker compose logs --tail=100 backend frontend database
 ```
 
 Detener sin borrar los datos:
@@ -80,19 +78,15 @@ Detener sin borrar los datos:
 docker compose down
 ```
 
-Detener y borrar exclusivamente el volumen de PostgreSQL de este proyecto:
+El volumen anterior `parking_postgres_data` no se reutiliza ni se borra. El esquema y los roles se crean una vez en `parking_postgres_data_v2`. Para conservar datos de la versión anterior o ensayar un reset, sigue el [runbook](./docs/runbook.md).
 
-```bash
-docker compose down --volumes
-```
-
-## Opción 2: levantar localmente con H2
+## Opción 2: desarrollo local con H2
 
 ### Requisitos
 
 - Java 17 o superior.
 - Maven 3.9 o superior.
-- Node.js 20 LTS y npm 10 o superior.
+- Node.js `22.24.0` y npm `10.9.9` (mismas versiones que el build en contenedor).
 - Puertos `4200` y `8080` disponibles.
 
 ### Terminal 1 — backend
@@ -102,11 +96,7 @@ cd backend
 mvn spring-boot:run
 ```
 
-El perfil predeterminado usa H2 en memoria; no requiere instalar una base de datos. La consola H2 queda disponible en <http://localhost:8080/h2-console> con:
-
-- JDBC URL: `jdbc:h2:mem:parking`
-- Usuario: `sa`
-- Contraseña: vacía
+El perfil predeterminado usa H2 en memoria y la consola web está deshabilitada.
 
 ### Terminal 2 — frontend
 
@@ -116,49 +106,18 @@ npm ci
 npm start
 ```
 
-Abrir <http://localhost:4200>. El servidor de desarrollo redirige las llamadas `/neo` y `/actuator` hacia `http://localhost:8080`.
+Abrir <http://127.0.0.1:4200>. El servidor de desarrollo redirige `/neo` y `/actuator` hacia el backend.
 
 ## Validación automática
 
-### 1. Pruebas y compilación
-
-Desde la raíz del repositorio:
-
 ```bash
-./scripts/verify.sh
+./scripts/verify.sh              # Maven verify y npm ci + build
+./scripts/verify-local-stack.sh  # Alternativa H2; puertos 4200 y 8080 libres
+./scripts/smoke-test.sh          # Requiere un stack local levantado; crea datos de prueba
+./scripts/restore-drill.sh       # Solo Compose local, con datos de prueba y sin escrituras paralelas
 ```
 
-El comando falla inmediatamente si ocurre alguno de estos problemas:
-
-- No compila Java.
-- Falla una prueba de negocio del backend.
-- No se pueden instalar de forma reproducible las dependencias del frontend.
-- Angular no compila en modo producción.
-
-### 2. Stack local integrado
-
-Con los puertos `4200` y `8080` libres:
-
-```bash
-./scripts/verify-local-stack.sh
-```
-
-El script levanta temporalmente backend y frontend, espera que estén disponibles y ejecuta un recorrido real contra la API. Al terminar cierra ambos procesos.
-
-### 3. Prueba funcional contra un stack ya levantado
-
-```bash
-./scripts/smoke-test.sh
-```
-
-Se valida:
-
-1. Health check del backend.
-2. Alta de un residente.
-3. Registro de entrada.
-4. Registro de salida.
-5. Aparición de la placa en el reporte de residentes.
-6. Respuesta HTTP del frontend, si está levantado.
+El smoke prueba la ruta del navegador a través de Nginx en Compose, el alta, la entrada, la salida, el reporte, el identificador de solicitud y que las métricas no se publican. [GitHub Actions](./.github/workflows/ci.yml) añade el ensayo de restauración y escanea las imágenes, el lockfile y el código de infraestructura. Un escaneo bloqueante no se interpreta como una entrega apta para desplegar.
 
 ## Validación manual recomendada
 
@@ -189,7 +148,7 @@ Se valida:
 Ejemplo de alta:
 
 ```bash
-curl -i -X POST http://localhost:8080/neo/vehiculos/residentes \
+curl -i -X POST http://127.0.0.1:4200/neo/vehiculos/residentes \
   -H 'Content-Type: application/json' \
   -d '{"placa":"ABC-123"}'
 ```
@@ -197,57 +156,18 @@ curl -i -X POST http://localhost:8080/neo/vehiculos/residentes \
 Ejemplo de entrada:
 
 ```bash
-curl -i -X POST http://localhost:8080/neo/estancias/entrada \
+curl -i -X POST http://127.0.0.1:4200/neo/estancias/entrada \
   -H 'Content-Type: application/json' \
   -d '{"placa":"ABC-123"}'
 ```
 
-## Criterio para considerar que la aplicación está lista
-
-| Comprobación | Resultado esperado |
-| --- | --- |
-| `mvn test` | `BUILD SUCCESS` |
-| `npm ci` | Instalación sin conflicto de dependencias |
-| `npm run build` | Bundle de producción generado |
-| `/actuator/health` | `{"status":"UP"}` |
-| `smoke-test.sh` | Mensaje `SMOKE TEST CORRECTO` |
-| Navegador | Pantalla de vehículos visible y acciones funcionales |
-
-## Cómo publicarlo en GitHub
-
-Crear en GitHub un repositorio vacío llamado `DevOps-Prueba-tecnica-Neology`, sin README ni `.gitignore` generados por GitHub. Después, desde esta carpeta:
+## Validar Terraform sin AWS
 
 ```bash
-git init
-git add .
-git commit -m "feat: agregar aplicación base para prueba DevOps"
-git branch -M main
-git remote add origin https://github.com/ORGANIZACION/DevOps-Prueba-tecnica-Neology.git
-git push -u origin main
+terraform -chdir=infra fmt -check -recursive
+terraform -chdir=infra init -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra validate
+terraform -chdir=infra test
 ```
 
-Se recomienda etiquetar la base entregada al candidato:
-
-```bash
-git tag -a app-base-v1.0.0 -m "Aplicación base validada"
-git push origin app-base-v1.0.0
-```
-
-Cada candidato debe trabajar en una rama propia:
-
-```bash
-git switch -c candidato/nombre-apellido
-git push -u origin candidato/nombre-apellido
-```
-
-La rama `main` conserva la aplicación base y permite comparar con claridad los cambios de Docker, pipeline, infraestructura, seguridad y observabilidad realizados por el candidato.
-
-## Observaciones para la evaluación DevOps
-
-La base ya contiene Dockerfiles y Compose únicamente para facilitar una referencia ejecutable. Antes de entregar la prueba puede elegirse una de estas dos modalidades:
-
-- **Evaluación desde cero:** retirar los Dockerfiles y `docker-compose.yml`; el candidato debe crearlos.
-- **Evaluación de mejora:** conservarlos y pedir al candidato que los audite, endurezca, optimice y prepare para producción.
-
-Para una prueba de cinco horas recomiendo la modalidad de mejora: permite evaluar decisiones de seguridad, eficiencia, CI/CD, IaC, observabilidad y recuperación sin consumir la mayor parte del tiempo en configuración básica.
-
+Los planes de `terraform test` usan un proveedor simulado; no abren una sesión de AWS ni aprovisionan recursos. Los valores de ejemplo no son utilizables para aplicar. Para la revisión de la rama y las pruebas faltantes, consulta [entrega y evidencias](./docs/entrega.md).
